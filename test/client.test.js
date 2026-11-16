@@ -140,6 +140,27 @@ test('publisher.produce() returns true when the frame was emitted and false when
     assert.strictEqual(sock.emits.filter(e => e.event === 'PRODUCE').length, 1, 'nothing was emitted on the down socket');
 });
 
+test('disconnect() always reaches the real socket.io disconnect, even while the transport is down (reconnect backoff)', () => {
+    const factory = new Factory({ logger: quietLogger });
+    let consumer;
+    factory.createConsumer('zombie-test', function (c) { consumer = c; });
+    lastSocket()._simulateConnect();
+    const sock = lastSocket();
+    let calls = 0;
+    sock.disconnect = function () { calls++; this.connected = false; };
+
+    sock.connected = false;              // mid-backoff: the old gate would no-op here
+    let cb = 0;
+    consumer.disconnect(() => { cb++; });
+    assert.strictEqual(calls, 1, 'real disconnect() called while not connected');
+    assert.strictEqual(cb, 1);
+    assert.strictEqual(consumer.connected, false);
+
+    sock.connected = true;
+    consumer.disconnect();
+    assert.strictEqual(calls, 2, 'and while connected');
+});
+
 test('subscriber.subscribe() emits SUBSCRIBE and registers the exact CONSUME-* listener tyo-mq-protocol computes, and inbound messages reach the handler', () => {
     const factory = new Factory({ logger: quietLogger });
     let consumer;
