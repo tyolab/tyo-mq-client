@@ -386,4 +386,51 @@ test('sealedSubscribe: uses the larger EMIT_DRAIN_TIMEOUT_MS (ack-mode drains le
     assert.strictEqual(response.ok, true);
 });
 
+const Socket = require('../lib/socket');
+const delay = (ms) => new Promise(r => setTimeout(r, ms));
+
+test('an `io server disconnect` is retried with backoff (socket.io does not do it), re-running the connect listeners that re-register/re-subscribe', async () => {
+    Socket.SERVER_DISCONNECT_RETRY_MS = 30; Socket.SERVER_DISCONNECT_RETRY_MAX_MS = 120;
+    const factory = new Factory({ host: '127.0.0.1', port: 17352 });
+    let consumer; factory.createConsumer('srv-dc-consumer', function (c) { consumer = c; });
+    const socket = lastSocket();
+    socket.connected = true; socket.fire('connect');
+    await delay(10);
+    const connectsBefore = socket.connects || 0;
+    socket.connected = false; socket.fire('disconnect', 'io server disconnect');
+    await delay(10);
+    assert.strictEqual(socket.connects || 0, connectsBefore, 'not immediate — backoff');
+    await delay(45);
+    assert.strictEqual(socket.connects, connectsBefore + 1, 'reconnect attempted after the first backoff');
+    // the attempt succeeds: 'connect' fires → connect listeners run (the CONSUMER re-registration is one of them)
+    const emitsBefore = socket.emits.length;
+    socket.connected = true; socket.fire('connect');
+    await delay(10);
+    assert.ok(socket.emits.slice(emitsBefore).some(e => e.event === 'CONSUMER'), 're-registered as a consumer after the reconnect: ' + JSON.stringify(socket.emits.slice(emitsBefore).map(e => e.event)));
+    // backoff doubles while the server keeps closing us, capped
+    socket.connected = false; socket.fire('disconnect', 'io server disconnect'); await delay(10);
+    socket.connected = true; socket.fire('connect'); await delay(5);   // reset
+    socket.connected = false; socket.fire('disconnect', 'io server disconnect');
+    const c0 = socket.connects; await delay(45); assert.strictEqual(socket.connects, c0 + 1, 'first wait after a reset is the base again');
+    socket.fire('disconnect', 'io server disconnect'); const c1 = socket.connects; await delay(45); assert.strictEqual(socket.connects, c1, 'second wait is doubled (60 ms), not yet'); await delay(40); assert.strictEqual(socket.connects, c1 + 1);
+});
+
+test('a disconnect the application asked for is NOT retried, and a transport loss is left to socket.io', async () => {
+    Socket.SERVER_DISCONNECT_RETRY_MS = 20;
+    const factory = new Factory({ host: '127.0.0.1', port: 17352 });
+    let consumer; factory.createConsumer('user-dc-consumer', function (c) { consumer = c; });
+    const socket = lastSocket();
+    socket.connected = true; socket.fire('connect'); await delay(10);
+    consumer.disconnect();
+    socket.connected = false; socket.fire('disconnect', 'io server disconnect');
+    await delay(60);
+    assert.strictEqual(socket.connects || 0, 0, 'no retry after the app disconnected');
+    // a fresh consumer losing its transport: socket.io's own reconnection handles it, we add nothing
+    const factory2 = new Factory({ host: '127.0.0.1', port: 17352 });
+    factory2.createConsumer('transport-dc-consumer', function () {});
+    const s2 = lastSocket(); s2.connected = true; s2.fire('connect'); await delay(10);
+    s2.connected = false; s2.fire('disconnect', 'transport close'); await delay(60);
+    assert.strictEqual(s2.connects || 0, 0, 'transport close is socket.io\'s job');
+});
+
 run();

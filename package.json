@@ -1,6 +1,6 @@
 {
   "name": "tyo-mq-client",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "The tyo-mq pub/sub client (Node + browser). Building an app? This is the package you want \u2014 Apache-2.0, no AGPL.",
   "license": "Apache-2.0",
   "main": "index.js",

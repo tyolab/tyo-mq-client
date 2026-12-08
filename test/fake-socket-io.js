@@ -28,6 +28,17 @@ function FakeSocket() {
     this.emits = [];     // recorded {event, payload, ack}
 }
 
+// socket.io-client Socket#connect() — what the client calls to come back after an
+// `io server disconnect`. Recorded; the test flips `connected` and fires 'connect'.
+FakeSocket.prototype.connect = function () {
+    this.connects = (this.connects || 0) + 1;
+    return this;
+};
+FakeSocket.prototype.fire = function (event) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    (this._handlers[event] || []).slice().forEach(function (fn) { fn.apply(null, args); });
+};
+
 FakeSocket.prototype.on = function (event, fn) {
     (this._handlers[event] = this._handlers[event] || []).push(fn);
     return this;
